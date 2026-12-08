@@ -162,6 +162,13 @@
     <string name="fingerprint_learned">未设置，已记住第一次连接时的证书（%1$s…）</string>
     <string name="fingerprint_hint">服务器日志里打印的 SHA-256 指纹（64 位十六进制，可以带冒号）。留空则第一次连接时记住服务器的证书，之后证书变了就拒绝连接（重新保存一次会忘掉记住的证书）</string>
     <string name="fingerprint_invalid">指纹应为 64 位十六进制数字</string>
+    <string name="relay_presets">常用中转</string>
+    <string name="relay_preset_self">自建中转</string>
+    <string name="relay_preset_public">公共中转</string>
+    <string name="relay_switch_title">换到 %1$s？</string>
+    <string name="relay_switch_text">本机会重新连到这个中转，控制码由它分配（换过去是新码，换回来还是原来的码）。正在进行的远程控制会断开</string>
+    <string name="relay_switch_ok">切换</string>
+    <string name="relay_switched">已换到 %1$s</string>
     <string name="settings_this_device">本机</string>
     <string name="device_name">设备名称</string>
     <string name="device_name_hint">连接时对方看到的名字</string>

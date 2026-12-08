@@ -180,8 +180,9 @@ pub struct Settings {
     /// Linux VA-API 指定渲染节点路径（`vaapi_device`，例如 `"/dev/dri/renderD128"`，模板里没有它）
     #[cfg(target_os = "linux")]
     pub vaapi_device: Option<String>,
-    /// 服务器分配的控制码和加密过的密钥（`[code]`），用 [`Settings::code`] 解开
-    saved_code: Option<(i64, String)>,
+    /// 各个中转服务器分配的控制码和加密过的密钥（`[codes."host:port"]`），按中转分开记：
+    /// 换了中转再换回来，取回的还是原来那个控制码（见 [`Settings::code`]、[`saved_code`]）
+    saved_codes: std::collections::HashMap<String, (i64, String)>,
 }
 
 impl Default for Settings {
@@ -204,26 +205,33 @@ impl Default for Settings {
             hw_encoder: HwEncoderPref::Auto,
             #[cfg(target_os = "linux")]
             vaapi_device: None,
-            saved_code: None,
+            saved_codes: std::collections::HashMap::new(),
         }
     }
 }
 
 impl Settings {
-    /// 保存的控制码和取回它用的密钥。密钥只有保存它的账户（安装版是服务里的被控端，SYSTEM）解得开，
-    /// 解不开（例如配置文件是从别的电脑拷来的）时返回 `None`：让服务器重新分配一个
+    /// 现在这个中转保存的控制码和取回它用的密钥。密钥只有保存它的账户（安装版是服务里的被控端，SYSTEM）解得开，
+    /// 解不开（例如配置文件是从别的电脑拷来的）时返回 `None`：让服务器重新分配一个。
+    ///
+    /// 按 `server`（配置文件里写的中转）查：换了中转之后要以 [`link`] 为准，见 [`saved_code`]
     pub fn code(&self) -> Option<Reclaim> {
-        let (code, secret) = self.saved_code.as_ref()?;
-        match (u32::try_from(*code), secret::open(secret)) {
-            (Ok(code), Ok(secret)) => Some(Reclaim { code, secret }),
-            (_, Err(e)) => {
-                warn!("can't use the saved control code ({e:#}), getting a new one");
-                None
-            }
-            _ => {
-                warn!("invalid saved control code {code}, getting a new one");
-                None
-            }
+        let (code, secret) = self.saved_codes.get(&self.server)?;
+        open_code(*code, secret)
+    }
+}
+
+/// 解开保存的控制码和密钥；解不开时返回 `None`（让服务器重新分配一个）
+fn open_code(code: i64, secret: &str) -> Option<Reclaim> {
+    match (u32::try_from(code), secret::open(secret)) {
+        (Ok(code), Ok(secret)) => Some(Reclaim { code, secret }),
+        (_, Err(e)) => {
+            warn!("can't use the saved control code ({e:#}), getting a new one");
+            None
+        }
+        _ => {
+            warn!("invalid saved control code {code}, getting a new one");
+            None
         }
     }
 }
@@ -366,11 +374,28 @@ fn parse(text: &str) -> Result<Settings> {
             s.vaapi_device = Some(v.trim().to_string());
         }
     }
+    // 各个中转的控制码：`[codes."host:port"]`，每个中转一份
+    if let Some(t) = doc.get("codes").and_then(|v| v.as_table_like()) {
+        for (server, item) in t.iter() {
+            let Some(entry) = item.as_table_like() else {
+                continue;
+            };
+            let code = entry.get("code").and_then(|v| v.as_integer());
+            let secret = entry.get("secret").and_then(|v| v.as_str());
+            if let (Some(code), Some(secret)) = (code, secret) {
+                s.saved_codes
+                    .insert(server.to_string(), (code, secret.to_string()));
+            }
+        }
+    }
+    // 旧版的 `[code]`：只有一份，属于当时配置的中转，挪到 `[codes]` 里（已经有这一份时以 `[codes]` 为准）
     if let Some(t) = doc.get("code").and_then(|v| v.as_table_like()) {
         let code = t.get("code").and_then(|v| v.as_integer());
         let secret = t.get("secret").and_then(|v| v.as_str());
         if let (Some(code), Some(secret)) = (code, secret) {
-            s.saved_code = Some((code, secret.to_string()));
+            s.saved_codes
+                .entry(s.server.clone())
+                .or_insert((code, secret.to_string()));
         }
     }
     Ok(s)
@@ -409,6 +434,90 @@ pub fn link() -> Arc<LinkConfig> {
 /// 服务器设置换了的时候收到通知：被控端、控制台据此断开，用新的设置重新连接
 pub fn watch_link() -> watch::Receiver<Arc<LinkConfig>> {
     LINK.subscribe()
+}
+
+/// 各中转的控制码（`[codes."host:port"]`）。启动时从配置文件读一份，[`save_code`] 写完文件后同步这里：
+/// 换了中转再换回来时取回的还是原来那个控制码。只在内存里，和 [`Settings::code`] 拿到的是同一份内容
+static CODES: LazyLock<Mutex<std::collections::HashMap<String, (i64, String)>>> =
+    LazyLock::new(|| Mutex::new(settings().saved_codes.clone()));
+
+/// 现在用的这个中转保存的控制码（`None`：还没有，让服务器分配一个）。
+///
+/// 要用 [`link`] 里的地址，不能用 [`settings`] 的：那是进程启动时读到的内容，控制台里换了中转之后它不变，
+/// 拿着它去取回，换了中转再换回来时取不到原来那个控制码
+pub fn saved_code() -> Option<Reclaim> {
+    let server = link().server.clone();
+    let codes = CODES.lock().unwrap_or_else(|e| e.into_inner());
+    let (code, secret) = codes.get(&server)?;
+    open_code(*code, secret)
+}
+
+/// 记下某个中转的控制码（`None`：忘掉这个中转的），内存和配置文件一起更新。
+/// 写不进去时只是下次启动时换一个控制码，这次运行里照样用（返回的错误由调用方记日志）
+pub fn save_code(server: &str, code: Option<Reclaim>) -> Result<()> {
+    // 内存先记下：配置文件写不进去时这次运行里也不会丢
+    let entry = match &code {
+        Some(r) => (i64::from(r.code), secret::seal(&r.secret)?),
+        None => {
+            CODES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(server);
+            return edit_codes(server, None);
+        }
+    };
+    CODES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(server.to_string(), entry.clone());
+    edit_codes(server, Some(entry))
+}
+
+/// 把某个中转的控制码写进配置文件：`[codes."host:port"]` 一份，同时照样写旧版的 `[code]`（当前中转那一份），
+/// 这样还没升级的版本读 `[code]` 时拿到的仍是现在这个中转的控制码
+fn edit_codes(server: &str, entry: Option<(i64, String)>) -> Result<()> {
+    edit(|doc| {
+        {
+            let codes = doc
+                .entry("codes")
+                .or_insert(toml_edit::table())
+                .as_table_mut()
+                .ok_or_else(|| anyhow::anyhow!("`codes` in config.toml must be a table"))?;
+            match &entry {
+                Some((code, secret)) => {
+                    let table = codes
+                        .entry(server)
+                        .or_insert(toml_edit::table())
+                        .as_table_mut()
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("`codes.{server}` in config.toml must be a table")
+                        })?;
+                    table["code"] = toml_edit::value(*code);
+                    table["secret"] = toml_edit::value(secret.clone());
+                }
+                None => {
+                    codes.remove(server);
+                }
+            }
+        }
+        // 旧版的 `[code]`：镜像现在这个中转的那一份
+        let legacy = doc
+            .entry("code")
+            .or_insert(toml_edit::table())
+            .as_table_mut()
+            .ok_or_else(|| anyhow::anyhow!("`code` in config.toml must be a table"))?;
+        match entry {
+            Some((code, secret)) => {
+                legacy["code"] = toml_edit::value(code);
+                legacy["secret"] = toml_edit::value(secret);
+            }
+            None => {
+                legacy.remove("code");
+                legacy.remove("secret");
+            }
+        }
+        Ok(())
+    })
 }
 
 /// 中转服务器的设置：地址和固定的证书指纹（控制台里改的，见 [`set_server`]）。
@@ -883,6 +992,10 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
             to.insert(k, v.clone());
         }
     }
+    // 各中转的控制码：整张表搬过去，换了中转再换回来时取回的还是原来那个控制码
+    if let Some(item) = old.get("codes").filter(|i| i.is_table()) {
+        doc["codes"] = item.clone();
+    }
     // 记下的服务器指纹：不重新记（重新记的话，那一次连接就防不了中间人）
     if let Some((server, fp)) = old.get("server_trust").and_then(|t| {
         let server = t.get("server")?.as_str()?.to_string();
@@ -1050,28 +1163,6 @@ pub fn keep_file() {
 pub fn freeze() {
     let _wait = last();
     FROZEN.store(true, std::sync::atomic::Ordering::Release);
-}
-
-/// 保存服务器分配的控制码；`None` 表示放弃了原来的控制码（下次启动时重新分配）
-pub fn save_code(code: Option<Reclaim>) -> Result<()> {
-    edit(|doc| {
-        let table = doc
-            .entry("code")
-            .or_insert(toml_edit::table())
-            .as_table_mut()
-            .ok_or_else(|| anyhow::anyhow!("`code` in config.toml must be a table"))?;
-        match code {
-            Some(r) => {
-                table["code"] = toml_edit::value(i64::from(r.code));
-                table["secret"] = toml_edit::value(secret::seal(&r.secret)?);
-            }
-            None => {
-                table.remove("code");
-                table.remove("secret");
-            }
-        }
-        Ok(())
-    })
 }
 
 /// 保存开机自动启动的设置（macOS：登录时自动启动的记录）
@@ -1890,6 +1981,62 @@ mod tests {
         assert_eq!(parse(foreign).unwrap().code(), None);
     }
 
+    /// 控制码按中转分开记（`[codes."host:port"]`）：换中转再换回来，取回的还是原来那个。
+    /// 旧版的 `[code]` 只有一份，读的时候算作当时配置的那个中转的
+    #[test]
+    fn control_codes_are_kept_per_relay() {
+        let mine = Reclaim {
+            code: 123_456,
+            secret: [7; 16],
+        };
+        let theirs = Reclaim {
+            code: 654_321,
+            secret: [9; 16],
+        };
+        let a = "relay-a.example.com:4433";
+        let b = "relay-b.example.com:4433";
+        let mut text = format!(
+            "server = \"{a}\"\n\n[codes.\"{a}\"]\ncode = {}\nsecret = \"{}\"\n\n[codes.\"{b}\"]\ncode = {}\nsecret = \"{}\"\n",
+            mine.code,
+            secret::seal(&mine.secret).unwrap(),
+            theirs.code,
+            secret::seal(&theirs.secret).unwrap(),
+        );
+        // 停在哪个中转，取的就是哪个的码
+        assert_eq!(parse(&text).unwrap().code(), Some(mine));
+        text = text.replace(&format!("server = \"{a}\""), &format!("server = \"{b}\""));
+        assert_eq!(parse(&text).unwrap().code(), Some(theirs));
+        // 没见过的中转：没有码，让服务器分配一个
+        text = text.replace(&format!("server = \"{b}\""), "server = \"c.example.com:4433\"");
+        assert_eq!(parse(&text).unwrap().code(), None);
+
+        // 旧版只有 `[code]`：算作当时配置的那个中转的码，同时别的中转的 `[codes]` 不受影响
+        let legacy = format!(
+            "server = \"{a}\"\n\n[code]\ncode = {}\nsecret = \"{}\"\n\n[codes.\"{b}\"]\ncode = {}\nsecret = \"{}\"\n",
+            mine.code,
+            secret::seal(&mine.secret).unwrap(),
+            theirs.code,
+            secret::seal(&theirs.secret).unwrap(),
+        );
+        let s = parse(&legacy).unwrap();
+        assert_eq!(s.code(), Some(mine));
+        assert_eq!(s.saved_codes.len(), 2);
+        assert_eq!(
+            s.saved_codes.get(b).map(|(c, _)| *c),
+            Some(i64::from(theirs.code))
+        );
+
+        // 两边都有同一个中转时以 `[codes]` 为准（`[code]` 只是镜像）
+        let both = format!(
+            "server = \"{a}\"\n\n[codes.\"{a}\"]\ncode = {}\nsecret = \"{}\"\n\n[code]\ncode = {}\nsecret = \"{}\"\n",
+            mine.code,
+            secret::seal(&mine.secret).unwrap(),
+            theirs.code,
+            secret::seal(&theirs.secret).unwrap(),
+        );
+        assert_eq!(parse(&both).unwrap().code(), Some(mine));
+    }
+
     /// 远程控制结束后默认锁屏（模板里没有这一项）；在托盘菜单里关掉时记下，带一段说明，之后只改值；
     /// 文件被删掉重新生成时接着用
     #[test]
@@ -2266,6 +2413,21 @@ mod tests {
         assert!(after.contains(secret_note));
         assert_eq!(parse(&after).unwrap().code(), Some(code));
 
+        // 各中转的控制码整张表搬过去：换了中转再换回来时还取得到
+        let per_relay = format!(
+            "server = \"relay-a.example.com:4433\"\n\n[codes.\"relay-a.example.com:4433\"]\ncode = {}\nsecret = \"{}\"\n\n[codes.\"relay-b.example.com:4433\"]\ncode = 111111\nsecret = \"{}\"\n",
+            code.code,
+            secret::seal(&code.secret).unwrap(),
+            secret::seal(&[5; 16]).unwrap(),
+        );
+        let after = regenerate(Some(&per_relay)).unwrap();
+        let s = parse(&after.to_string()).unwrap();
+        assert_eq!(s.code(), Some(code));
+        assert_eq!(
+            s.saved_codes.get("relay-b.example.com:4433").map(|(c, _)| *c),
+            Some(111_111)
+        );
+
         // 不知道之前的内容（或者之前的内容坏了）：就是默认配置
         assert_eq!(regenerate(None).unwrap().to_string(), template());
         assert_eq!(regenerate(Some("[code")).unwrap().to_string(), template());
@@ -2370,7 +2532,7 @@ mod tests {
             code: 654_321,
             secret: [3; 16],
         };
-        save_code(Some(code)).unwrap();
+        save_code(DEFAULT_SERVER, Some(code)).unwrap();
         let mut d = device("482913");
         save_devices(&crate::devices::for_file(vec![d.clone()]).unwrap()).unwrap();
         assert_eq!(crate::devices::load(), vec![d.clone()]);

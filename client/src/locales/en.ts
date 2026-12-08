@@ -53,6 +53,10 @@ const en: Record<MsgKey, Msg> = {
   "server.applyHint": "After saving, this computer reconnects to the server with the new settings right away, ending ongoing remote control (both controlling other computers and being controlled). On a different server, this computer gets a new control code from it",
   "server.useDefault": "Restore defaults",
   "server.useDefaultHint": "Fill in the server address and fingerprint built into the program",
+  "server.presets": "Saved relays",
+  "server.presetsHint": "Switch to this relay in one click. The relay assigns control codes, so this computer reconnects, ending ongoing remote control",
+  "server.preset.self": "My relay",
+  "server.preset.public": "Public relay",
   "server.save": "Save",
   "server.webHint": "The web console's server is set when it's deployed (AIRHAND_SERVER) and can't be changed here",
 

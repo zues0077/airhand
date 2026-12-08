@@ -12,6 +12,7 @@ import { hostAction } from "../lib/actions";
 import { setLang, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
 import { OS } from "../lib/platform";
+import { RELAY_PRESETS, type RelayPreset } from "../lib/relay-presets";
 import { normalizeFingerprint, validServer } from "../lib/server-config";
 import { serverStatus, store, useStore, type SettingsSection } from "../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
@@ -439,9 +440,29 @@ function ServerPage() {
   const switching = useStore((s) => s.switchingServer);
   const app = useStore((s) => s.app);
   const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Problem | null>(null);
   // 刚换了服务器设置、和控制端服务断开的那一下也写"正在连接"
   const state = switching && server.state === "disconnected" ? "connecting" : server.state;
   const tone = status === "connected" ? "good" : status === "connecting" ? "warn" : "bad";
+
+  // 换到预设的中转：和手填地址保存走同一条路（Rust 写 config.toml，本机马上用新设置重连）
+  const switchTo = async (p: RelayPreset) => {
+    if (!app || !api.serverSettings) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const before = await api.serverSettings.get();
+      const next = await api.serverSettings.set(p.server, p.fingerprint);
+      if (next.server !== before.server || next.fingerprint !== before.fingerprint) store.serverSwitched();
+      store.setApp({ ...app, server: next.server, pinned: next.fingerprint !== "" });
+    } catch (e) {
+      setError(toProblem(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <h1 className="page-title">{t("settings.server")}</h1>
@@ -470,6 +491,30 @@ function ServerPage() {
             {t(`server.short.${status}`)}
           </span>
         </Row>
+        {app && api.serverSettings && (
+          <Row title={t("server.presets")} desc={t("server.presetsHint")}>
+            <div className="segmented">
+              {RELAY_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  className={app.server === p.server ? "active" : ""}
+                  disabled={busy || switching || app.server === p.server}
+                  onClick={() => void switchTo(p)}
+                >
+                  {t(`server.preset.${p.id}`)}
+                </button>
+              ))}
+            </div>
+          </Row>
+        )}
+        {error && (
+          <div className="row stack">
+            <div className="alert bad" role="alert">
+              <IconWarn size={16} />
+              <span className="alert-text">{problemText(error)}</span>
+            </div>
+          </div>
+        )}
         {app &&
           (editing && api.serverSettings ? (
             <div className="row stack">

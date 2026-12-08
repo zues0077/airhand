@@ -42,11 +42,13 @@ import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -82,6 +84,7 @@ import app.airhand.android.core.Code
 import app.airhand.android.core.CrashLog
 import app.airhand.android.core.Native
 import app.airhand.android.core.Preset
+import app.airhand.android.core.RelayPresets
 import app.airhand.android.core.UpdateChannel
 import app.airhand.android.core.UpdateProblem
 import app.airhand.android.core.UpdateState
@@ -268,6 +271,23 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 }
                 SettingsCategory.NETWORK_DEVICE -> {
                     SectionTitle(stringResource(R.string.settings_server))
+                    // 常用中转：一键换过去（控制码由中转分配，换了之后按中转分开记，见 RelayPresets）
+                    Row(
+                        modifier = Modifier.padding(start = 72.dp, end = 20.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (p in RelayPresets.entries) {
+                            val active = s.server.trim() == p.server
+                            val label = stringResource(
+                                if (p.key == RelayPresets.self.key) R.string.relay_preset_self else R.string.relay_preset_public,
+                            )
+                            if (active) {
+                                Button(onClick = {}, enabled = false) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = { dialog = "relay:${p.key}" }) { Text(label) }
+                            }
+                        }
+                    }
                     Item(Icons.Outlined.Dns, stringResource(R.string.server_address), s.server) { dialog = "server" }
                     val learned = s.learnedFp
                     Item(
@@ -341,6 +361,24 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
     }
 
     when (dialog) {
+        "relay:self", "relay:public" -> {
+            val p = if (dialog == "relay:self") RelayPresets.self else RelayPresets.public
+            val name = stringResource(
+                if (p.key == RelayPresets.self.key) R.string.relay_preset_self else R.string.relay_preset_public,
+            )
+            ConfirmDialog(
+                title = stringResource(R.string.relay_switch_title, name),
+                text = stringResource(R.string.relay_switch_text, p.server),
+                confirm = stringResource(R.string.relay_switch_ok),
+                onDismiss = { dialog = null },
+                onConfirm = {
+                    dialog = null
+                    // 第一次连接时记下的指纹也不要了：换中转就按预设的指纹来
+                    app.updateSettings { it.copy(server = p.server, fingerprint = p.fp, trustedServer = "", trustedFp = "") }
+                    scope.launch { snackbar.showSnackbar(ctx.getString(R.string.relay_switched, name)) }
+                },
+            )
+        }
         "server" -> EditTextDialog(
             title = stringResource(R.string.server_address),
             initial = s.server,

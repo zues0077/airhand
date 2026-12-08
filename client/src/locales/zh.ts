@@ -57,6 +57,10 @@ export default {
   "server.applyHint": "保存后本机马上用新的设置重新连接服务器，正在进行的远程控制（控制别的电脑、本机被控制）会断开。换到另一台服务器时，本机的控制码由新服务器重新分配",
   "server.useDefault": "恢复默认",
   "server.useDefaultHint": "填上编译进程序的服务器地址和指纹",
+  "server.presets": "常用中转",
+  "server.presetsHint": "一键换到下面这个中转。控制码由中转分配，换过去之后本机会重新连一次，正在进行的远程控制会断开",
+  "server.preset.self": "自建中转",
+  "server.preset.public": "公共中转",
   "server.save": "保存",
   "server.webHint": "网页控制台的服务器由部署时的设置决定（AIRHAND_SERVER），不能在这里修改",
 

@@ -167,6 +167,13 @@
     <string name="fingerprint_learned">Not set, remembered on the first connection (%1$s…)</string>
     <string name="fingerprint_hint">The SHA-256 fingerprint printed in the server log (64 hex digits, colons allowed). Empty = remember the server\'s certificate on the first connection and refuse a different one later (saving again forgets the remembered one)</string>
     <string name="fingerprint_invalid">The fingerprint must be 64 hex digits</string>
+    <string name="relay_presets">Saved relays</string>
+    <string name="relay_preset_self">My relay</string>
+    <string name="relay_preset_public">Public relay</string>
+    <string name="relay_switch_title">Switch relay server?</string>
+    <string name="relay_switch_text">This device reconnects to %1$s and gets a new control code from it. Ongoing remote control ends. Switching back gets the original code back.</string>
+    <string name="relay_switch_ok">Switch</string>
+    <string name="relay_switched">Switched to %1$s</string>
     <string name="settings_this_device">This device</string>
     <string name="device_name">Device name</string>
     <string name="device_name_hint">The name others see when they connect</string>

@@ -164,13 +164,21 @@ pub struct HostCode(Arc<Mutex<Option<Option<Reclaim>>>>);
 
 impl HostCode {
     /// 现在的控制码，`None`：还没有（让服务器分配一个）。第一次用时从配置文件读。不在创建时读：
-    /// Windows 安装版的托盘也有一份但用不到，它解不开服务保存的密钥
+    /// Windows 安装版的托盘也有一份但用不到，它解不开服务保存的密钥。
+    ///
+    /// 读的是 [`config::saved_code`]：按**现在用的**中转取，换了中转之后取的自然是新中转的那一份
     fn current(&self) -> Option<Reclaim> {
-        *self.lock().get_or_insert_with(|| config::settings().code())
+        *self.lock().get_or_insert_with(config::saved_code)
     }
 
     fn set(&self, code: Option<Reclaim>) {
         *self.lock() = Some(code);
+    }
+
+    /// 换了中转：清掉缓存的码，下一轮从配置文件里按新中转重新取（见 [`config::saved_code`]）。
+    /// 不清的话会把旧中转的控制码带去新中转注册，切回原中转时用的又是新中转的码
+    fn reset(&self) {
+        *self.lock() = None;
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Option<Reclaim>>> {
@@ -246,14 +254,16 @@ async fn run(
 ) {
     // 上次意外退出时虚拟显示器还启用着、防窥撤下的本机显示器还没放回来：先恢复，再接会话
     let _ = tokio::task::spawn_blocking(virtual_display::recover).await;
-    let events = Arc::new(TrayStatus {
-        hub,
-        gate: gate.clone(),
-        code: code.clone(),
-    });
     let mut links = config::watch_link();
     loop {
         let link = links.borrow_and_update().clone();
+        // 每轮新建：控制码按现在用的中转保存（换了中转写的是新中转那一份）
+        let events = Arc::new(TrayStatus {
+            hub: hub.clone(),
+            gate: gate.clone(),
+            code: code.clone(),
+            server: link.server.clone(),
+        });
         {
             // 现在的控制码（第一次启动时是 config.toml 里保存的）：第一次连接就取回它
             let reclaim = code.current();
@@ -284,6 +294,8 @@ async fn run(
                     // 控制台里换了服务器设置（见 config::set_server）
                     Ok(()) = links.changed() => {
                         info!("the relay server settings changed, reconnecting the host");
+                        // 缓存的码是旧中转的，下一轮按新中转重新取
+                        code.reset();
                         break;
                     }
                 }
@@ -295,16 +307,18 @@ async fn run(
     }
 }
 
-/// 被控端的状态写进托盘的 [`StatusHub`]，控制码记在 [`HostCode`] 里，并保存在 config.toml 里
+/// 被控端的状态写进托盘的 [`StatusHub`]，控制码记在 [`HostCode`] 里，并保存在 config.toml 里。
+/// `server`：这一轮连的是哪个中转，控制码按它分开保存
 struct TrayStatus {
     hub: StatusHub,
     gate: Arc<DesktopGate>,
     code: HostCode,
+    server: String,
 }
 
 /// 保存控制码（找不到配置文件的位置时什么也不做）。写不进去只是下次启动时换一个控制码，不影响这次运行
-async fn save_code(code: Option<Reclaim>) {
-    let r = tokio::task::spawn_blocking(move || config::save_code(code)).await;
+async fn save_code(server: String, code: Option<Reclaim>) {
+    let r = tokio::task::spawn_blocking(move || config::save_code(&server, code)).await;
     if let Ok(Err(e)) = r {
         warn!("can't save the control code: {e:#}");
     }
@@ -323,14 +337,14 @@ impl HostEvents for TrayStatus {
         // 先记下来再保存：保存的时候被控端被停下（任务在这里被中止）也不丢
         self.code.set(Some(code));
         if changed {
-            save_code(Some(code)).await;
+            save_code(self.server.clone(), Some(code)).await;
         }
         self.hub.send_modify(|s| s.host.code = Some(code.code));
     }
 
     async fn released(&self) {
         self.code.set(None);
-        save_code(None).await;
+        save_code(self.server.clone(), None).await;
     }
 
     fn ended(&self, session_id: u64) {
@@ -370,6 +384,7 @@ mod tests {
             hub: hub.clone(),
             gate: DesktopGate::load(hub.clone()),
             code: code.clone(),
+            server: config::link().server,
         };
         // 托盘里只有一份，被控端每次启动拿的是它的克隆
         let next_start = code.clone();
