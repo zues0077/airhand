@@ -22,6 +22,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # 安卓的 :app:terminalAssets 任务要从 client/node_modules 里取 xterm.js 打进远程终端页面，
+      # 所以必须先装前端依赖（见 android/app/build.gradle.kts 的 terminalAssets）
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install frontend deps (for the terminal page assets)
+        working-directory: client
+        run: npm ci --no-audit --no-fund
       # ubuntu-latest 镜像已预装 Android SDK，但 sdkmanager 不在 PATH 里，
       # 要用 $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager 这个绝对路径。
       # 不用 android-actions/setup-android@v3：它内部安装已被新版 SDK 移除的 tools 包会失败。
