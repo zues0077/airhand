@@ -1,3 +1,33 @@
+# Airhand（zues0077 fork · 中转热切换定制）
+
+> This repo is a fork of [sqlpxc/airhand](https://github.com/sqlpxc/airhand). Upstream v0.4.2 already ships the low-level relay-switching plumbing (`set_server` / `apply_server` / `watch_link`, dual-process sync, console auto-reconnect); this fork adds only the two pieces upstream doesn't have, and bumps the unified version to **0.4.3**. Everything else is upstream — English README follows.
+
+## What this fork changes (`relay-switch-v042` / `main`, base 0.4.2 → 0.4.3)
+
+### 1. Control code saved per relay (`[codes."host:port"]`)
+
+Previously the control code was stored once as `[code]`; switching relays overwrote it, so switching back lost the old code. Now `client/src-tauri/src/config.rs` keeps a map keyed by `"host:port"`:
+
+- switching back to a previous relay restores the code you used with it;
+- the old single `[code]` is read once and migrated to the current relay's key; writes still mirror the current relay's entry so older builds keep working;
+- when `host` switches relays it clears the cached `HostCode`, so the old relay's code is never registered with the new one (avoids the "code already bound to another server" failure).
+
+### 2. One-click "Relay presets" in the settings UI
+
+- Desktop (`client/src/lib/relay-presets.ts`, `client/src/components/SettingsView.tsx`): Settings → Server shows preset relay buttons (address + fingerprint baked in from the build defaults), one click switches relay, code entry follows the per-relay map above.
+- Android (`android/app/src/main/java/app/airhand/android/core/RelayPresets.kt`, `ui/phone/SettingsTab.kt`, `res/values*/strings.xml`): the same two buttons in "Network & device".
+- The preset addresses/fingerprints match the defaults compiled into the binaries by CI (`.github/workflows/build-desktop.yml`, `.github/workflows/build-android.yml`).
+
+### 3. Android CI fix (`99c7e6e`)
+
+`.github/workflows/build-android.yml`: the remote-terminal page needs `xterm.js`, which Gradle's `:app:terminalAssets` task reads from `client/node_modules`. The workflow now sets up Node 22 and runs `npm ci --no-audit --no-fund` in `client/` **before** the Gradle build (previously only the Android SDK/JDK steps existed, so a clean checkout failed the asset task).
+
+Version bump: `Cargo.toml`, `client/package.json`, `client/src-tauri/tauri.conf.json`, `android/app/build.gradle.kts` (`appVersion` cannot carry a custom suffix on Android; the custom identifier lives only in the branch name) → **0.4.3**.
+
+Branch layout: `relay-switch-v042` and `main` point at the same commit (`0.4.3` custom on top of 0.4.2 + CI fix).
+
+---
+
 <p align="center"><img src="assets/icon.svg" width="96" alt="Airhand"></p>
 
 <h1 align="center">Airhand</h1>
