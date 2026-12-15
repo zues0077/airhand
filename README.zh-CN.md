@@ -1,3 +1,32 @@
+# Airhand（zues0077 fork · 中转热切换定制）
+
+> 本仓库是 [sqlpxc/airhand](https://github.com/sqlpxc/airhand) 的 fork。上游 0.4.2 已自带中转热切换的底层设施（`set_server` / `apply_server` / `watch_link`、双进程同步、控制台自动重连），这里只补两处上游没有的，并把统一版本号升到 **0.4.3**；其余全部来自上游，中文 README 原文见下。
+
+## 本 fork 的改动（`relay-switch-v042` / `main`，基线 0.4.2 → 0.4.3）
+
+### 1. 控制码按中转分别保存（`[codes."host:port"]`）
+
+原先把控制码只存一份 `[code]`，换中转会把它覆盖，换回旧中转时原来的码就丢了。现在 `client/src-tauri/src/config.rs` 用 `"host:port"` 为键的映射表保存：
+
+- 换回旧中转时取回的仍是当初配的那个码；
+- 旧格式单份 `[code]` 首次读取时归到当时配置的中转名下，写入时继续镜像当前那份以兼容旧版；
+- `host` 切换中转时清掉缓存的 `HostCode`，避免把旧中转的码带去新中转注册（否则会报「控制码已被别的服务端绑定」）。
+
+### 2. 设置里加「常用中转」一键切换
+
+- 桌面端（`client/src/lib/relay-presets.ts`、`client/src/components/SettingsView.tsx`）：设置 → 服务器里加常用中转预设按钮（地址与指纹取自 CI 编译进程序的默认值），点一下切换，控制码沿用上面的分中转映射。
+- 安卓端（`android/app/src/main/java/app/airhand/android/core/RelayPresets.kt`、`ui/phone/SettingsTab.kt`、`res/values*/strings.xml`）：在「网络与本机」里加同样两个按钮。
+
+### 3. 安卓 CI 修复（`99c7e6e`）
+
+`.github/workflows/build-android.yml`：远程终端页要用 `xterm.js`，Gradle 的 `:app:terminalAssets` 任务从 `client/node_modules` 取。工作流现在先装 Node 22 并在 `client/` 跑 `npm ci --no-audit --no-fund`，**再**跑 Gradle（原来只有 JDK / Android SDK 步骤，干净检出会直接卡在资产任务）。
+
+版本号统一到 **0.4.3**：`Cargo.toml`、`client/package.json`、`client/src-tauri/tauri.conf.json`、`android/app/build.gradle.kts`（安卓 `appVersion` 不能带自定义后缀，定制标识只放在分支名上）。
+
+分支：`relay-switch-v042` 与 `main` 指向同一个提交（0.4.2 + 定制 + CI 修复 = 0.4.3）。
+
+---
+
 <p align="center"><img src="assets/icon.svg" width="96" alt="Airhand"></p>
 
 <h1 align="center">Airhand</h1>
