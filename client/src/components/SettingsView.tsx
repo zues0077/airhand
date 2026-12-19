@@ -800,23 +800,28 @@ function ServerPage() {
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<Problem | null>(null);
 
-  // 换到预设的中转（主服务器）：被控端和控制台都换过去，控制码按中转分开记（见 config.rs 的 saved_codes）。
-  // 目标地址若已作为附加服务器存在，先把它从 relays 里拿掉——主服务器和附加列表不能有同一个地址
-  const switchTo = async (p: RelayPreset) => {
+  // 常用中转：一键把它加进服务器列表（已经在列表里就直接用）并在主页选中它。
+  // 只是多挂一台控制端用的中转，不动主服务器，已打开的会话不受影响（见上游的多中转）
+  const pickPreset = async (p: RelayPreset) => {
     const settings = api.serverSettings;
     if (!app || !settings || switching) return;
     setSwitching(true);
     setSwitchError(null);
     try {
-      const before = await settings.get();
-      let cfg = before;
-      if (before.relays.some((r) => r.server.toLowerCase() === p.server.toLowerCase())) {
-        cfg = await settings.setRelays(
-          before.relays.filter((r) => r.server.toLowerCase() !== p.server.toLowerCase()),
-        );
+      let cfg = await settings.get();
+      const known = cfg.server.toLowerCase() === p.server.toLowerCase()
+        || cfg.relays.some((r) => r.server.toLowerCase() === p.server.toLowerCase());
+      if (!known) {
+        if (cfg.relays.length >= 16) {
+          setSwitchError({ kind: "failed", detail: t("server.presetsFull") });
+          return;
+        }
+        cfg = await settings.setRelays([
+          ...cfg.relays,
+          { name: t(`server.preset.${p.id}`), server: p.server, fingerprint: p.fingerprint },
+        ]);
       }
-      cfg = await settings.set(p.server, p.fingerprint);
-      store.configureServers(app, cfg);
+      store.configureServers(app, cfg, p.server);
     } catch (e) {
       setSwitchError(toProblem(e));
     } finally {
@@ -868,9 +873,9 @@ function ServerPage() {
               {RELAY_PRESETS.map((p) => (
                 <button
                   key={p.id}
-                  className={app.server === p.server ? "active" : ""}
-                  disabled={switching || busy || editing !== null || app.server === p.server}
-                  onClick={() => void switchTo(p)}
+                  className={selected === p.server ? "active" : ""}
+                  disabled={switching || busy || editing !== null || selected === p.server}
+                  onClick={() => void pickPreset(p)}
                 >
                   {t(`server.preset.${p.id}`)}
                 </button>
