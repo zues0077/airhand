@@ -47,7 +47,9 @@ on:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
-      - "v[0-9]+.[0-9]+.[0-9]+-*"
+      # 只认上游的预发布格式 vX.Y.Z-rc.N；本 fork 的 vX.Y.Z-relay-switch 走 build-desktop/build-android，
+      # 不能写成 -** 通配，否则会把这个工作流也触发起来
+      - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
 
 permissions:
   contents: read
