@@ -13,6 +13,7 @@ import { setLang, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
+import { RELAY_PRESETS, type RelayPreset } from "../lib/relay-presets";
 import { normalizeFingerprint, validServer } from "../lib/server-config";
 import { serverStatus, store, useStore, type SettingsSection } from "../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
@@ -796,6 +797,33 @@ function ServerPage() {
   const app = useStore((s) => s.app);
   // null：列表；""：添加；其他：编辑该地址。
   const [editing, setEditing] = useState<string | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<Problem | null>(null);
+
+  // 换到预设的中转（主服务器）：被控端和控制台都换过去，控制码按中转分开记（见 config.rs 的 saved_codes）。
+  // 目标地址若已作为附加服务器存在，先把它从 relays 里拿掉——主服务器和附加列表不能有同一个地址
+  const switchTo = async (p: RelayPreset) => {
+    const settings = api.serverSettings;
+    if (!app || !settings || switching) return;
+    setSwitching(true);
+    setSwitchError(null);
+    try {
+      const before = await settings.get();
+      let cfg = before;
+      if (before.relays.some((r) => r.server.toLowerCase() === p.server.toLowerCase())) {
+        cfg = await settings.setRelays(
+          before.relays.filter((r) => r.server.toLowerCase() !== p.server.toLowerCase()),
+        );
+      }
+      cfg = await settings.set(p.server, p.fingerprint);
+      store.configureServers(app, cfg);
+    } catch (e) {
+      setSwitchError(toProblem(e));
+    } finally {
+      setSwitching(false);
+    }
+  };
+
   return (
     <>
       <h1 className="page-title">{t("settings.server")}</h1>
@@ -834,6 +862,30 @@ function ServerPage() {
             </Row>
           );
         })}
+        {app && api.serverSettings && (
+          <Row title={t("server.presets")} desc={t("server.presetsHint")}>
+            <div className="segmented" role="group" aria-label={t("server.presets")}>
+              {RELAY_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  className={app.server === p.server ? "active" : ""}
+                  disabled={switching || busy || editing !== null || app.server === p.server}
+                  onClick={() => void switchTo(p)}
+                >
+                  {t(`server.preset.${p.id}`)}
+                </button>
+              ))}
+            </div>
+          </Row>
+        )}
+        {switchError && (
+          <div className="row stack">
+            <div className="alert bad" role="alert">
+              <IconWarn size={16} />
+              <span className="alert-text">{problemText(switchError)}</span>
+            </div>
+          </div>
+        )}
         {app && api.serverSettings && (editing !== null ? (
           <div className="row stack">
             <ServerForm original={editing} onCancel={() => setEditing(null)} onSaved={(cfg, select) => {
