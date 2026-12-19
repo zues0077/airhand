@@ -1,3 +1,30 @@
+﻿# Airhand（zues0077 fork · 常用中转预设）
+
+> 本仓库是 [sqlpxc/airhand](https://github.com/sqlpxc/airhand) 的 fork，基线 **上游 v0.5.4**（版本号统一到 **0.5.5**）。上游 0.5.4 自带**多中转**（主服务器 + 最多 16 台附加服务器，会话各自绑定自己的中转），所以本 fork 不再改动控制码存储和连接逻辑，只在上面加一层「常用中转预设」。其余全部来自上游，中文 README 原文见下。
+
+## 本 fork 的改动（基线 v0.5.4 → 0.5.5）
+
+### 1. 常用中转预设（桌面端）
+
+`client/src/lib/relay-presets.ts` + `client/src/components/SettingsView.tsx`：设置 → 服务器里加「常用中转」一行（自建中转 / 公共中转，地址与指纹取自编译进程序的默认值）。点一下把该中转加入附加服务器列表（已在列表里就直接用），并在主页选中它。
+
+- 走的是上游的多中转：**不动主服务器**，本机被控仍留在主服务器上，已打开的会话不受影响；
+- 不写死地址：地址和指纹来自构建时的 `AIRHAND_SERVER` / `AIRHAND_SERVER_FP`，和 `relay-presets.ts` 里的预设保持一致（改一处要改另一处）。
+
+### 2. 常用中转预设（安卓端）
+
+`android/app/src/main/java/app/airhand/android/core/RelayPresets.kt` + `ui/phone/SettingsTab.kt` + `res/values*/strings.xml`：安卓端上游没有多中转，所以在「网络与本机」里保留同样两个按钮，点一下切换服务器（确认框提示会断开正在进行的远程控制）。
+
+### 3. 构建工作流
+
+`.github/workflows/build-desktop.yml` / `build-android.yml`：`workflow_dispatch` 手动触发只编译验证、把产物存成 artifact；打 `v*-relay-switch` tag 才发 release。安卓构建按 0.5.4 的方式（不再需要 `client/node_modules`）。
+
+版本号统一到 **0.5.5**：`Cargo.toml`、各 crate 与 `Cargo.lock`、`client/package.json`、`client/src-tauri/tauri.conf.json`、`android/app/build.gradle.kts`（安卓 `appVersion` 不能带自定义后缀，定制标识只放在分支名上）。
+
+分支：`relay-switch-v054` 与 `main` 指向同一个提交（上游 0.5.4 + 定制 = 0.5.5）。
+
+---
+
 <p align="center"><img src="assets/icon.svg" width="96" alt="Airhand"></p>
 
 <h1 align="center">Airhand</h1>
